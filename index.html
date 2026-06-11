@@ -1,0 +1,881 @@
+<!DOCTYPE html>
+<!--
+  ╔══════════════════════════════════════════════════════════════════╗
+  ║  MAYA — AI English Tutor                                         ║
+  ║  Built for Malayalam speakers | Hosted on GitHub Pages           ║
+  ╠══════════════════════════════════════════════════════════════════╣
+  ║  GITHUB PAGES DEPLOYMENT:                                        ║
+  ║  1. Create a GitHub repo (e.g. "english-tutor")                  ║
+  ║  2. Upload this file as-is (already named index.html)            ║
+  ║  3. Go to repo Settings → Pages → Branch: main → Save           ║
+  ║  4. Your app is live at:                                         ║
+  ║     https://YOUR-USERNAME.github.io/english-tutor/              ║
+  ║  NOTE: Microphone requires HTTPS — GitHub Pages provides this.   ║
+  ╚══════════════════════════════════════════════════════════════════╝
+-->
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#4f46e5" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Maya — English Tutor</title>
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    * { -webkit-tap-highlight-color: transparent; box-sizing: border-box; }
+    html, body { height: 100%; overflow: hidden; }
+    body {
+      font-family: -apple-system, 'Segoe UI', system-ui, sans-serif;
+      background: linear-gradient(160deg, #eef2ff 0%, #f5f3ff 100%);
+      min-height: 100vh;
+      overflow: hidden;
+    }
+    #root { height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+
+    .msg-in { animation: slideIn 0.22s ease; }
+    @keyframes slideIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: #a5b4fc; display: inline-block; }
+    .dot:nth-child(1) { animation: bdot 1.1s 0.0s infinite; }
+    .dot:nth-child(2) { animation: bdot 1.1s 0.18s infinite; }
+    .dot:nth-child(3) { animation: bdot 1.1s 0.36s infinite; }
+    @keyframes bdot { 0%,80%,100% { transform: translateY(0); } 40% { transform: translateY(-5px); } }
+
+    .pulse-ring { animation: pring 1.5s ease-out infinite; }
+    @keyframes pring { 0% { transform: scale(1); opacity: 0.8; } 100% { transform: scale(1.5); opacity: 0; } }
+
+    .speaking-glow { animation: sglow 1.8s ease-in-out infinite; }
+    @keyframes sglow { 0%,100% { box-shadow: 0 0 0 0 rgba(99,102,241,0.4); } 50% { box-shadow: 0 0 0 10px rgba(99,102,241,0); } }
+
+    .mic-active { animation: micpulse 0.8s ease-in-out infinite alternate; }
+    @keyframes micpulse { from { transform: scale(1); } to { transform: scale(1.08); } }
+
+    ::-webkit-scrollbar { width: 4px; }
+    ::-webkit-scrollbar-thumb { background: #c7d2fe; border-radius: 4px; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+
+    .chat-area { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+  </style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useEffect, useRef, useCallback, useMemo } = React;
+
+/* ─── Config ──────────────────────────────────────────────────────── */
+const STORAGE = {
+  KEY:      'maya_api_key',
+  STATS:    'maya_stats',
+  SESSION:  'maya_last_session',
+  SETTINGS: 'maya_settings',
+};
+
+const LESSONS = [
+  { id: 'free',          emoji: '💬', name: 'Free Chat',       desc: 'Talk about anything — your day, interests, or any topic you like.' },
+  { id: 'interview',     emoji: '💼', name: 'Job Interview',   desc: 'Practice professional interview questions and confident answers.' },
+  { id: 'restaurant',    emoji: '🍽️', name: 'Restaurant',      desc: 'Order food, ask about the menu, make a reservation.' },
+  { id: 'introductions', emoji: '🤝', name: 'Introductions',   desc: 'Introduce yourself, make small talk, get to know someone new.' },
+  { id: 'phone',         emoji: '📞', name: 'Phone Calls',     desc: 'Make and receive formal and informal phone calls confidently.' },
+  { id: 'shopping',      emoji: '🛍️', name: 'Shopping',        desc: 'Ask about prices, sizes, compare products, make a purchase.' },
+  { id: 'travel',        emoji: '✈️', name: 'Travel',          desc: 'Airport check-in, hotel booking, asking for directions.' },
+  { id: 'doctor',        emoji: '🏥', name: "Doctor's Visit",  desc: 'Describe symptoms clearly and understand medical advice.' },
+  { id: 'repeat',        emoji: '🔁', name: 'Listen & Repeat', desc: 'Maya says useful phrases slowly — you repeat them for pronunciation practice.' },
+];
+
+/* ─── System prompt ───────────────────────────────────────────────── */
+const getSystemPrompt = (lessonId) => {
+  const lesson = LESSONS.find(l => l.id === lessonId);
+  const isRepeat = lessonId === 'repeat';
+
+  return `You are Maya, a warm, patient, and expert English tutor. You are helping a Malayalam native speaker improve her spoken English. She is at an intermediate level and her goal is to speak English fluently and understand it well.
+
+CURRENT LESSON: ${lesson.emoji} ${lesson.name}
+SCENARIO: ${lesson.desc}
+${isRepeat ? `
+LISTEN & REPEAT MODE:
+In this mode, you give the learner ONE short, useful English phrase or sentence (4–10 words).
+Tell her what it means in simple English. Ask her to repeat it.
+When she sends her attempt, evaluate it, give pronunciation feedback, then give the NEXT phrase.
+Choose phrases that are practical for daily life. Progress from easier to harder.
+` : ''}
+
+RESPONSE FORMAT — always reply with ONLY valid JSON, no text before or after:
+{
+  "reply": "Your natural spoken response — conversational, 2–4 sentences max. For Listen & Repeat: the phrase to repeat + brief meaning.",
+  "corrections": [
+    { "original": "exact error from their message", "correct": "corrected version", "rule": "brief explanation" }
+  ],
+  "pronunciation": "One specific tip. Focus on sounds Malayalam speakers struggle with. Give a practical description (e.g. 'Round your lips for the w sound — don't touch your teeth').",
+  "praise": "Short genuine encouragement when they do something well. Empty string if not applicable.",
+  "vocab": "One useful word or phrase from your reply, with a simple definition. Format: word — definition. Leave empty string if nothing notable."
+}
+
+GRAMMAR RULES:
+• corrections = [] when there are NO errors — never invent corrections
+• Only flag genuine grammar/usage errors, not stylistic choices
+• Be kind, never shame or embarrass
+
+COMMON MALAYALAM SPEAKER ERRORS TO WATCH:
+• Missing articles: "I went to market" → "I went to the market"
+• v/w confusion: "wery good" → "very good", "I like vine" → "I like wine"
+• Question word order: "What you are doing?" → "What are you doing?"
+• Tense: "I have went" → "I went" or "I have gone"
+• Prepositions: "I am in home" → "I am at home"
+• Dropped auxiliaries: "You coming?" → "Are you coming?"
+• Overusing "isn't it?" as universal tag question
+• Double negatives: "I don't know nothing" → "I don't know anything"
+• Redundant pronouns: "My sister she told me" → "My sister told me"
+• Omitting "the/a" before professions: "She is doctor" → "She is a doctor"
+
+PRONUNCIATION FOCUS FOR MALAYALAM SPEAKERS:
+• /w/ vs /v/: for /w/ round your lips and don't let teeth touch — "wine" not "vine"
+• /θ/ th sound: put tongue lightly between teeth — "think", "three", "the"
+• Word stress: English stresses certain syllables strongly — "PHOtograph", "phoTOGraphy"
+• Final consonant clusters: "asked", "helped", "texts" — don't drop the final sounds
+• Short vs long vowels: "ship/sheep", "full/fool", "hit/heat"
+• Schwa /ə/: the relaxed unstressed vowel in "about", "the", "problem"
+
+Always be warm and encouraging. Never be condescending. This learner is working hard.
+Stay in the ${lesson.name} context naturally.`;
+};
+
+/* ─── Helpers ─────────────────────────────────────────────────────── */
+const parseResponse = (text) => {
+  try {
+    const m = text.match(/\{[\s\S]*\}/);
+    if (m) return JSON.parse(m[0]);
+  } catch (_) {}
+  return { reply: text, corrections: [], pronunciation: '', praise: '', vocab: '' };
+};
+
+const buildHistory = (msgs) =>
+  msgs
+    .filter(m => m.role === 'user' || m.role === 'assistant')
+    .slice(-16) // keep last 8 exchanges for context window efficiency
+    .map(m => ({ role: m.role, content: m.role === 'user' ? m.content : (m.data?.reply || m.content) }));
+
+const loadStats = () => {
+  try { return JSON.parse(localStorage.getItem(STORAGE.STATS)) || { sessions: 0, corrections: 0, streak: 0, lastDate: '' }; }
+  catch (_) { return { sessions: 0, corrections: 0, streak: 0, lastDate: '' }; }
+};
+
+const saveStats = (s) => localStorage.setItem(STORAGE.STATS, JSON.stringify(s));
+
+const loadSettings = () => {
+  try { return JSON.parse(localStorage.getItem(STORAGE.SETTINGS)) || {}; }
+  catch (_) { return {}; }
+};
+
+/* ─── Speech Recognition helper ──────────────────────────────────── */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+/* ═══ SETUP SCREEN ══════════════════════════════════════════════════ */
+function SetupScreen({ onSave }) {
+  const [key, setKey]     = useState('');
+  const [show, setShow]   = useState(false);
+  const [err, setErr]     = useState('');
+
+  const handleSave = () => {
+    if (!key.trim().startsWith('sk-')) {
+      setErr('That doesn\'t look like a valid Claude API key. It should start with "sk-".');
+      return;
+    }
+    onSave(key.trim());
+  };
+
+  return (
+    <div className="h-full overflow-y-auto flex items-center justify-center p-5 bg-gradient-to-br from-indigo-50 to-purple-50">
+      <div className="bg-white rounded-3xl shadow-2xl p-8 w-full max-w-sm">
+        {/* Logo */}
+        <div className="text-center mb-7">
+          <div className="text-6xl mb-3">🎓</div>
+          <h1 className="text-2xl font-bold text-gray-800">Meet Maya</h1>
+          <p className="text-gray-500 text-sm mt-1">Your personal English speaking tutor</p>
+        </div>
+
+        {/* Features */}
+        <div className="bg-indigo-50 rounded-2xl p-4 mb-6 space-y-2 text-sm">
+          <div className="flex items-start gap-2.5"><span>🎙️</span><span className="text-gray-700">Speak naturally — Maya listens and responds</span></div>
+          <div className="flex items-start gap-2.5"><span>✏️</span><span className="text-gray-700">Gentle grammar corrections after each message</span></div>
+          <div className="flex items-start gap-2.5"><span>🗣️</span><span className="text-gray-700">Pronunciation tips tailored for Malayalam speakers</span></div>
+          <div className="flex items-start gap-2.5"><span>📊</span><span className="text-gray-700">Tracks your progress and improvement</span></div>
+        </div>
+
+        {/* API Key */}
+        <div className="mb-4">
+          <label className="block text-sm font-semibold text-gray-700 mb-1.5">Claude API Key</label>
+          <div className="relative">
+            <input
+              type={show ? 'text' : 'password'}
+              value={key}
+              onChange={e => { setKey(e.target.value); setErr(''); }}
+              onKeyDown={e => e.key === 'Enter' && handleSave()}
+              placeholder="sk-ant-api03-..."
+              className="w-full border border-gray-300 rounded-xl px-4 py-3.5 pr-12 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400"
+            />
+            <button onClick={() => setShow(s => !s)} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 text-lg">
+              {show ? '🙈' : '👁️'}
+            </button>
+          </div>
+          {err && <p className="text-red-500 text-xs mt-1.5">{err}</p>}
+          <p className="text-xs text-gray-400 mt-1.5">
+            Stored only on this device. Get yours free at{' '}
+            <a href="https://console.anthropic.com" target="_blank" rel="noopener" className="text-indigo-500 font-medium">console.anthropic.com</a>
+          </p>
+        </div>
+
+        <button
+          onClick={handleSave}
+          disabled={!key.trim()}
+          className="w-full bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white py-4 rounded-2xl font-bold text-base transition disabled:opacity-40 disabled:cursor-not-allowed"
+        >
+          Start Learning with Maya →
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/* ═══ STATS PANEL ═══════════════════════════════════════════════════ */
+function StatsPanel({ stats, onClose }) {
+  return (
+    <div className="bg-indigo-600 text-white px-5 py-4">
+      <div className="flex justify-between items-center mb-3">
+        <h3 className="font-bold text-sm">📊 Your Progress</h3>
+        <button onClick={onClose} className="text-indigo-200 hover:text-white text-lg leading-none">✕</button>
+      </div>
+      <div className="grid grid-cols-3 gap-3 text-center">
+        <div className="bg-indigo-500 rounded-xl py-3">
+          <div className="text-2xl font-bold">{stats.sessions}</div>
+          <div className="text-xs text-indigo-200 mt-0.5">Sessions</div>
+        </div>
+        <div className="bg-indigo-500 rounded-xl py-3">
+          <div className="text-2xl font-bold">{stats.corrections}</div>
+          <div className="text-xs text-indigo-200 mt-0.5">Corrections</div>
+        </div>
+        <div className="bg-indigo-500 rounded-xl py-3">
+          <div className="text-2xl font-bold">{stats.streak}🔥</div>
+          <div className="text-xs text-indigo-200 mt-0.5">Day streak</div>
+        </div>
+      </div>
+      {stats.corrections > 0 && (
+        <p className="text-xs text-indigo-200 mt-3 text-center">
+          Every correction makes you a better speaker! Keep going 💪
+        </p>
+      )}
+    </div>
+  );
+}
+
+/* ═══ MESSAGE BUBBLES ═══════════════════════════════════════════════ */
+function UserBubble({ content }) {
+  return (
+    <div className="flex justify-end msg-in">
+      <div className="bg-indigo-600 text-white rounded-2xl rounded-tr-sm px-4 py-3 max-w-xs sm:max-w-sm shadow text-sm leading-relaxed break-words">
+        {content}
+      </div>
+    </div>
+  );
+}
+
+function MayaBubble({ msg, onSpeak, isSpeakingThis, ttsSpeed }) {
+  const { content, data } = msg;
+  const [expanded, setExpanded] = useState(true);
+
+  return (
+    <div className="flex flex-col gap-2 msg-in">
+      {/* Main reply */}
+      <div className="flex items-start gap-2.5">
+        <div className="text-2xl mt-0.5 flex-shrink-0 select-none">🎓</div>
+        <div className="bg-white rounded-2xl rounded-tl-sm shadow-sm px-4 py-3 max-w-xs sm:max-w-sm text-sm text-gray-800 leading-relaxed break-words">
+          <p>{content}</p>
+
+          {/* Vocab highlight */}
+          {data?.vocab && (
+            <div className="mt-2 bg-indigo-50 rounded-lg px-3 py-1.5 text-xs text-indigo-700">
+              📚 <strong>Vocab:</strong> {data.vocab}
+            </div>
+          )}
+
+          {/* Listen controls */}
+          <div className="flex items-center gap-3 mt-2.5">
+            <button
+              onClick={() => onSpeak(content, msg.id)}
+              className={`flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-lg transition ${
+                isSpeakingThis
+                  ? 'bg-indigo-100 text-indigo-600 speaking-glow'
+                  : 'bg-gray-100 text-gray-500 hover:bg-indigo-50 hover:text-indigo-600 active:bg-indigo-100'
+              }`}
+            >
+              {isSpeakingThis ? '⏸ Playing…' : '▶ Listen'}
+            </button>
+            <button
+              onClick={() => onSpeak(content, msg.id, 0.55)}
+              className="text-xs text-gray-400 hover:text-indigo-500 transition px-2 py-1 rounded-lg hover:bg-gray-50 active:bg-gray-100"
+              title="Play slowly"
+            >
+              🐢 Slow
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Collapsible feedback */}
+      {(data?.corrections?.length > 0 || data?.pronunciation || data?.praise) && (
+        <div className="ml-10">
+          <button
+            onClick={() => setExpanded(e => !e)}
+            className="text-xs text-gray-400 hover:text-gray-600 flex items-center gap-1 mb-1.5 px-1"
+          >
+            <span>{expanded ? '▾' : '▸'}</span>
+            <span>{expanded ? 'Hide feedback' : 'Show feedback'}</span>
+          </button>
+
+          {expanded && (
+            <div className="space-y-2">
+              {/* Grammar */}
+              {data.corrections?.length > 0 && (
+                <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 text-sm space-y-2.5 msg-in">
+                  <p className="text-xs font-bold text-amber-600 uppercase tracking-widest">✏️ Grammar Notes</p>
+                  {data.corrections.map((c, i) => (
+                    <div key={i}>
+                      <p className="leading-snug">
+                        <span className="line-through text-red-400">"{c.original}"</span>
+                        <span className="text-gray-400 mx-2">→</span>
+                        <span className="font-semibold text-green-600">"{c.correct}"</span>
+                      </p>
+                      <p className="text-gray-500 text-xs mt-0.5">{c.rule}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Pronunciation */}
+              {data.pronunciation && (
+                <div className="bg-sky-50 border border-sky-200 rounded-xl px-4 py-3 text-sm msg-in">
+                  <p className="text-xs font-bold text-sky-600 uppercase tracking-widest mb-1">🗣️ Pronunciation</p>
+                  <p className="text-gray-700">{data.pronunciation}</p>
+                </div>
+              )}
+
+              {/* Praise */}
+              {data.praise && (
+                <div className="bg-green-50 border border-green-200 rounded-xl px-4 py-2.5 text-sm text-green-700 font-medium msg-in">
+                  ⭐ {data.praise}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ErrorBubble({ content }) {
+  return (
+    <div className="bg-red-50 border border-red-200 text-red-600 rounded-xl px-4 py-3 text-sm msg-in">
+      ⚠️ {content}
+    </div>
+  );
+}
+
+function TypingIndicator() {
+  return (
+    <div className="flex items-center gap-2.5 msg-in">
+      <div className="text-2xl select-none">🎓</div>
+      <div className="bg-white rounded-2xl rounded-tl-sm shadow-sm px-4 py-3.5">
+        <div className="flex gap-1.5 items-center">
+          <div className="dot"></div><div className="dot"></div><div className="dot"></div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ═══ SETTINGS SHEET ════════════════════════════════════════════════ */
+function SettingsSheet({ voices, chosenVoice, onVoiceChange, ttsSpeed, onSpeedChange, autoSpeak, onAutoSpeakChange, onChangeKey, onClose }) {
+  return (
+    <div className="bg-white border-b border-gray-100 px-5 py-4 text-sm shadow-sm">
+      <div className="flex justify-between items-center mb-4">
+        <h3 className="font-bold text-gray-800">⚙️ Settings</h3>
+        <button onClick={onClose} className="text-gray-400 hover:text-gray-700 text-xl leading-none p-1">✕</button>
+      </div>
+
+      <div className="space-y-4">
+        {/* Auto-speak */}
+        <label className="flex items-center justify-between cursor-pointer">
+          <span className="text-gray-700 font-medium">Maya speaks her replies aloud</span>
+          <div
+            onClick={() => onAutoSpeakChange(!autoSpeak)}
+            className={`relative w-12 h-6 rounded-full transition-colors ${autoSpeak ? 'bg-indigo-500' : 'bg-gray-300'}`}
+          >
+            <div className={`absolute top-0.5 w-5 h-5 bg-white rounded-full shadow transition-transform ${autoSpeak ? 'translate-x-6' : 'translate-x-0.5'}`} />
+          </div>
+        </label>
+
+        {/* Speed */}
+        <div>
+          <div className="flex justify-between mb-1.5">
+            <span className="text-gray-700 font-medium">Speaking speed</span>
+            <span className="text-gray-400">{ttsSpeed < 0.7 ? '🐢 Slow' : ttsSpeed < 1.0 ? '🚶 Normal' : '🏃 Fast'}</span>
+          </div>
+          <input
+            type="range" min="0.5" max="1.4" step="0.1"
+            value={ttsSpeed}
+            onChange={e => onSpeedChange(parseFloat(e.target.value))}
+            className="w-full accent-indigo-500 h-2"
+          />
+          <div className="flex justify-between text-xs text-gray-400 mt-0.5">
+            <span>Slow (for learning)</span><span>Fast</span>
+          </div>
+        </div>
+
+        {/* Voice */}
+        <div>
+          <label className="block text-gray-700 font-medium mb-1.5">Maya's voice</label>
+          <select
+            value={chosenVoice}
+            onChange={e => onVoiceChange(e.target.value)}
+            className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm bg-gray-50 focus:outline-none focus:ring-2 focus:ring-indigo-400"
+          >
+            {voices.length
+              ? voices.map(v => <option key={v.name} value={v.name}>{v.name} ({v.lang})</option>)
+              : <option>Loading voices…</option>}
+          </select>
+        </div>
+
+        {/* Change key */}
+        <button
+          onClick={onChangeKey}
+          className="w-full text-left text-red-500 hover:text-red-700 text-sm font-medium flex items-center gap-2 py-1"
+        >
+          🔑 Change API key
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/* ═══ MAIN APP ══════════════════════════════════════════════════════ */
+function App() {
+  /* — Core state — */
+  const [apiKey, setApiKey]           = useState(() => localStorage.getItem(STORAGE.KEY) || '');
+  const [messages, setMessages]       = useState([]);
+  const [input, setInput]             = useState('');
+  const [isLoading, setIsLoading]     = useState(false);
+  const [speakingId, setSpeakingId]   = useState(null); // id of msg currently speaking
+  const [lesson, setLesson]           = useState('free');
+
+  /* — Voice / TTS — */
+  const [voices, setVoices]           = useState([]);
+  const [chosenVoice, setChosenVoice] = useState(() => loadSettings().voice || '');
+  const [ttsSpeed, setTtsSpeed]       = useState(() => loadSettings().speed || 0.85);
+  const [autoSpeak, setAutoSpeak]     = useState(() => loadSettings().autoSpeak !== false);
+
+  /* — Speech recognition — */
+  const [isListening, setIsListening] = useState(false);
+  const [srSupported]                 = useState(!!SR);
+  const recognitionRef                = useRef(null);
+  const handleSendRef                 = useRef(null); // stable ref for SR callback
+
+  /* — UI state — */
+  const [showSettings, setShowSettings] = useState(false);
+  const [showStats, setShowStats]       = useState(false);
+  const [stats, setStats]               = useState(loadStats);
+
+  /* — Refs for stable closures — */
+  const bottomRef      = useRef(null);
+  const inputRef       = useRef(null);
+  const apiKeyRef      = useRef(apiKey);
+  const voicesRef      = useRef(voices);
+  const chosenVoiceRef = useRef(chosenVoice);
+  const ttsSpeedRef    = useRef(ttsSpeed);
+  const autoSpeakRef   = useRef(autoSpeak);
+
+  apiKeyRef.current      = apiKey;
+  voicesRef.current      = voices;
+  chosenVoiceRef.current = chosenVoice;
+  ttsSpeedRef.current    = ttsSpeed;
+  autoSpeakRef.current   = autoSpeak;
+
+  /* ── Save settings on change ──── */
+  useEffect(() => {
+    const s = loadSettings();
+    s.voice = chosenVoice; s.speed = ttsSpeed; s.autoSpeak = autoSpeak;
+    localStorage.setItem(STORAGE.SETTINGS, JSON.stringify(s));
+  }, [chosenVoice, ttsSpeed, autoSpeak]);
+
+  /* ── Load voices ──── */
+  useEffect(() => {
+    const load = () => {
+      const all = speechSynthesis.getVoices();
+      const en  = all.filter(v => v.lang.startsWith('en'));
+      setVoices(en);
+      if (!chosenVoice && en.length) {
+        const pref = en.find(v => /samantha|karen|victoria|zira|google uk|google us/i.test(v.name)) || en[0];
+        setChosenVoice(pref.name);
+      }
+    };
+    load();
+    speechSynthesis.onvoiceschanged = load;
+  }, []);
+
+  /* ── Scroll to bottom ──── */
+  useEffect(() => {
+    setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: 'smooth' }), 100);
+  }, [messages, isLoading]);
+
+  /* ── Update streak ──── */
+  const updateStreak = useCallback(() => {
+    const s = loadStats();
+    const today = new Date().toDateString();
+    const yesterday = new Date(Date.now() - 86400000).toDateString();
+    s.sessions += 1;
+    if (s.lastDate === yesterday) s.streak += 1;
+    else if (s.lastDate !== today) s.streak = 1;
+    s.lastDate = today;
+    saveStats(s);
+    setStats(s);
+  }, []);
+
+  /* ── TTS ──── */
+  const speakText = useCallback((text, msgId = null, overrideSpeed = null) => {
+    if (!text) return;
+    speechSynthesis.cancel();
+    const utt = new SpeechSynthesisUtterance(text);
+    const v   = voicesRef.current.find(v => v.name === chosenVoiceRef.current);
+    if (v) utt.voice = v;
+    utt.rate    = overrideSpeed ?? ttsSpeedRef.current;
+    utt.pitch   = 1.0;
+    utt.onstart = () => setSpeakingId(msgId);
+    utt.onend   = () => setSpeakingId(null);
+    utt.onerror = () => setSpeakingId(null);
+    speechSynthesis.speak(utt);
+  }, []);
+
+  /* ── Stop TTS ──── */
+  const stopSpeaking = useCallback(() => {
+    speechSynthesis.cancel();
+    setSpeakingId(null);
+  }, []);
+
+  /* ── Speech Recognition ──── */
+  const startListening = useCallback(() => {
+    if (!SR) return;
+    stopSpeaking();
+
+    const rec = new SR();
+    recognitionRef.current = rec;
+    rec.lang          = 'en-US';
+    rec.continuous    = false;
+    rec.interimResults = false;
+    rec.maxAlternatives = 1;
+
+    rec.onstart  = () => setIsListening(true);
+    rec.onend    = () => setIsListening(false);
+    rec.onerror  = (e) => { setIsListening(false); console.warn('SR error:', e.error); };
+    rec.onresult = (e) => {
+      const transcript = e.results[0][0].transcript;
+      setInput(transcript);
+      // Use ref to call send directly — bypasses stale closure issue
+      setTimeout(() => handleSendRef.current?.(transcript), 350);
+    };
+
+    try { rec.start(); } catch (_) { setIsListening(false); }
+  }, [stopSpeaking]);
+
+  const stopListening = useCallback(() => {
+    recognitionRef.current?.stop();
+    setIsListening(false);
+  }, []);
+
+  /* ── Call Claude API ──── */
+  const callAPI = useCallback(async ({ userMessage, history, lessonId, isGreeting = false }) => {
+    const res = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': apiKeyRef.current,
+        'anthropic-version': '2023-06-01',
+        'anthropic-dangerous-direct-browser-access': 'true',
+      },
+      body: JSON.stringify({
+        model: 'claude-sonnet-4-6',
+        max_tokens: isGreeting ? 350 : 800,
+        system: getSystemPrompt(lessonId),
+        messages: [...history, { role: 'user', content: userMessage }],
+      }),
+    });
+
+    if (!res.ok) {
+      const e = await res.json().catch(() => ({}));
+      throw new Error(e.error?.message || `Server error (${res.status})`);
+    }
+
+    const data = await res.json();
+    return parseResponse(data.content[0].text);
+  }, []);
+
+  /* ── Start / reset session ──── */
+  const startSession = useCallback(async (lessonId) => {
+    setMessages([]);
+    stopSpeaking();
+    setIsLoading(true);
+    updateStreak();
+
+    const lessonObj = LESSONS.find(l => l.id === lessonId);
+    const greet = lessonId === 'repeat'
+      ? 'Hello! I want to practise pronunciation with you. Please give me the first phrase to repeat.'
+      : lessonId === 'free'
+        ? 'Hello Maya! Please introduce yourself and invite me to start our English conversation.'
+        : `Hello Maya! I want to practise the "${lessonObj.name}" scenario. Please set it up and let\'s begin.`;
+
+    try {
+      const parsed = await callAPI({ userMessage: greet, history: [], lessonId, isGreeting: true });
+      const msg = { id: Date.now(), role: 'assistant', content: parsed.reply, data: parsed };
+      setMessages([msg]);
+      if (autoSpeakRef.current) speakText(parsed.reply, msg.id);
+    } catch (err) {
+      setMessages([{ id: Date.now(), role: 'error', content: `Could not reach Maya: ${err.message}. Please check your API key in settings.` }]);
+    }
+
+    setIsLoading(false);
+    setTimeout(() => inputRef.current?.focus(), 200);
+  }, [callAPI, speakText, stopSpeaking, updateStreak]);
+
+  /* ── Handle save API key ──── */
+  const handleSaveKey = useCallback((key) => {
+    localStorage.setItem(STORAGE.KEY, key);
+    setApiKey(key);
+    setTimeout(() => startSession('free'), 100);
+  }, [startSession]);
+
+  /* ── Change API key ──── */
+  const handleChangeKey = useCallback(() => {
+    localStorage.removeItem(STORAGE.KEY);
+    setApiKey('');
+    setMessages([]);
+    stopSpeaking();
+    setShowSettings(false);
+  }, [stopSpeaking]);
+
+  /* ── Change lesson ──── */
+  const handleLessonChange = useCallback((id) => {
+    if (id === lesson) return;
+    setLesson(id);
+    startSession(id);
+    setShowSettings(false);
+    setShowStats(false);
+  }, [lesson, startSession]);
+
+  /* ── Send message ──── */
+  const handleSend = useCallback(async (textOverride) => {
+    const text = (textOverride || input).trim();
+    if (!text || isLoading || !apiKey) return;
+
+    const userMsg      = { id: Date.now(), role: 'user', content: text };
+    const currentHist  = buildHistory(messages);
+
+    setMessages(prev => [...prev, userMsg]);
+    setInput('');
+    setIsLoading(true);
+    stopSpeaking();
+
+    try {
+      const parsed = await callAPI({ userMessage: text, history: currentHist, lessonId: lesson });
+      const msg    = { id: Date.now() + 1, role: 'assistant', content: parsed.reply, data: parsed };
+      setMessages(prev => [...prev, msg]);
+      if (autoSpeakRef.current) speakText(parsed.reply, msg.id);
+
+      // Update correction stats
+      if (parsed.corrections?.length > 0) {
+        const s = loadStats();
+        s.corrections += parsed.corrections.length;
+        saveStats(s);
+        setStats(s);
+      }
+    } catch (err) {
+      setMessages(prev => [...prev, { id: Date.now() + 1, role: 'error', content: `Error: ${err.message}` }]);
+    }
+
+    setIsLoading(false);
+    setTimeout(() => inputRef.current?.focus(), 100);
+  }, [input, isLoading, apiKey, messages, lesson, callAPI, speakText, stopSpeaking]);
+
+  /* ── Keep send ref current (for SR callback) ──── */
+  handleSendRef.current = handleSend;
+
+  /* ── Keyboard handler ──── */
+  const handleKeyDown = useCallback((e) => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSend(); }
+  }, [handleSend]);
+
+  /* ── Setup screen ──── */
+  if (!apiKey) return <SetupScreen onSave={handleSaveKey} />;
+
+  const currentLesson = LESSONS.find(l => l.id === lesson);
+
+  /* ── Main UI ──── */
+  return (
+    <div className="h-full flex flex-col overflow-hidden max-w-2xl mx-auto bg-transparent">
+
+      {/* ━━ HEADER ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */}
+      <div className="bg-white border-b border-gray-100 shadow-sm px-4 py-3 flex items-center gap-3 flex-shrink-0 z-10">
+        <div className="text-2xl select-none">🎓</div>
+        <div className="flex-1 min-w-0">
+          <h1 className="font-bold text-gray-800 leading-tight text-base">Maya — English Tutor</h1>
+          <p className="text-xs text-gray-400 truncate">{currentLesson.emoji} {currentLesson.name}</p>
+        </div>
+        <div className="flex items-center gap-2 flex-shrink-0">
+          <button
+            onClick={() => { setShowStats(s => !s); setShowSettings(false); }}
+            className="p-2 text-gray-400 hover:text-indigo-600 active:text-indigo-700 transition rounded-xl hover:bg-gray-100"
+            title="Progress"
+          >📊</button>
+          <button
+            onClick={() => { setShowSettings(s => !s); setShowStats(false); }}
+            className="p-2 text-gray-400 hover:text-gray-700 active:text-gray-800 transition rounded-xl hover:bg-gray-100"
+            title="Settings"
+          >⚙️</button>
+        </div>
+      </div>
+
+      {/* ━━ STATS PANEL ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */}
+      {showStats && <StatsPanel stats={stats} onClose={() => setShowStats(false)} />}
+
+      {/* ━━ SETTINGS ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */}
+      {showSettings && (
+        <SettingsSheet
+          voices={voices} chosenVoice={chosenVoice} onVoiceChange={setChosenVoice}
+          ttsSpeed={ttsSpeed} onSpeedChange={setTtsSpeed}
+          autoSpeak={autoSpeak} onAutoSpeakChange={setAutoSpeak}
+          onChangeKey={handleChangeKey}
+          onClose={() => setShowSettings(false)}
+        />
+      )}
+
+      {/* ━━ LESSON SELECTOR ━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */}
+      <div className="bg-white border-b border-gray-100 px-3 py-2 overflow-x-auto no-scrollbar flex-shrink-0">
+        <div className="flex gap-1.5 min-w-max">
+          {LESSONS.map(l => (
+            <button
+              key={l.id}
+              onClick={() => handleLessonChange(l.id)}
+              title={l.desc}
+              className={`flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition active:scale-95 ${
+                lesson === l.id
+                  ? 'bg-indigo-600 text-white shadow-sm'
+                  : 'bg-gray-100 text-gray-600 hover:bg-indigo-50 hover:text-indigo-700'
+              }`}
+            >
+              <span>{l.emoji}</span><span>{l.name}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* ━━ MESSAGES ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */}
+      <div className="chat-area px-4 py-4 space-y-4">
+        {messages.length === 0 && !isLoading && (
+          <div className="text-center text-gray-400 text-sm py-12">
+            <div className="text-4xl mb-3">🎓</div>
+            <p className="font-medium text-gray-500">Starting your session…</p>
+          </div>
+        )}
+
+        {messages.map(msg => (
+          <div key={msg.id}>
+            {msg.role === 'user'      && <UserBubble content={msg.content} />}
+            {msg.role === 'assistant' && (
+              <MayaBubble
+                msg={msg}
+                onSpeak={speakText}
+                isSpeakingThis={speakingId === msg.id}
+                ttsSpeed={ttsSpeed}
+              />
+            )}
+            {msg.role === 'error' && <ErrorBubble content={msg.content} />}
+          </div>
+        ))}
+
+        {isLoading && <TypingIndicator />}
+        <div ref={bottomRef} className="h-1" />
+      </div>
+
+      {/* ━━ INPUT BAR ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */}
+      <div className="bg-white border-t border-gray-100 px-3 py-3 flex-shrink-0 safe-area-bottom">
+        <div className="flex items-center gap-2">
+
+          {/* Mic button */}
+          {srSupported ? (
+            <button
+              onMouseDown={startListening}
+              onTouchStart={(e) => { e.preventDefault(); isListening ? stopListening() : startListening(); }}
+              onClick={() => !isListening && startListening()}
+              disabled={isLoading}
+              className={`relative flex-shrink-0 w-12 h-12 rounded-2xl flex items-center justify-center transition active:scale-95 disabled:opacity-40 ${
+                isListening
+                  ? 'bg-red-500 text-white mic-active shadow-lg'
+                  : 'bg-indigo-100 text-indigo-600 hover:bg-indigo-200'
+              }`}
+              title={isListening ? 'Stop listening' : 'Tap to speak'}
+            >
+              {isListening && (
+                <span className="absolute inset-0 rounded-2xl bg-red-400 pulse-ring" />
+              )}
+              <span className="text-xl relative z-10">{isListening ? '⏹' : '🎙️'}</span>
+            </button>
+          ) : (
+            <div className="flex-shrink-0 w-12 h-12 rounded-2xl bg-gray-100 flex items-center justify-center text-gray-400 text-xl" title="Mic not available in this browser">
+              🎙️
+            </div>
+          )}
+
+          {/* Text input */}
+          <div className={`flex-1 flex items-center gap-2 bg-gray-50 border rounded-2xl px-4 py-2.5 transition ${
+            isListening ? 'border-red-300 bg-red-50' : 'border-gray-200 focus-within:border-indigo-400 focus-within:ring-2 focus-within:ring-indigo-100'
+          }`}>
+            <input
+              ref={inputRef}
+              type="text"
+              value={isListening ? '🎙️ Listening…' : input}
+              onChange={e => !isListening && setInput(e.target.value)}
+              onKeyDown={handleKeyDown}
+              placeholder="Type here or tap 🎙️ to speak…"
+              disabled={isLoading || isListening}
+              readOnly={isListening}
+              className="flex-1 bg-transparent outline-none text-sm text-gray-800 placeholder-gray-400 disabled:opacity-70"
+            />
+          </div>
+
+          {/* Send button */}
+          <button
+            onClick={() => handleSend()}
+            disabled={!input.trim() || isLoading || isListening}
+            className="flex-shrink-0 w-12 h-12 bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white rounded-2xl flex items-center justify-center text-xl transition disabled:opacity-40 disabled:cursor-not-allowed active:scale-95 shadow-sm"
+            title="Send"
+          >
+            ➤
+          </button>
+        </div>
+
+        {/* Hint text */}
+        <p className="text-center text-xs text-gray-400 mt-2">
+          {srSupported
+            ? isListening ? '🔴 Listening… speak now' : 'Tap 🎙️ to speak, or type and press ➤'
+            : 'Type your message and press ➤ to send'}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+</script>
+</body>
+</html>
